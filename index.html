@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>剧本杀排位工作台</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <nav id="sidebar">
+      <div class="logo">
+        <span class="logo-icon">🎭</span>
+        <span class="logo-text">排位工作台</span>
+      </div>
+      <div class="session-info">
+        <label>当前车次</label>
+        <input type="text" id="sessionName" placeholder="输入车次名称…" />
+      </div>
+      <div class="nav-items">
+        <button class="nav-btn active" data-tab="players">
+          <span class="nav-icon">👤</span>
+          <span>玩家偏好</span>
+        </button>
+        <button class="nav-btn" data-tab="roles">
+          <span class="nav-icon">🃏</span>
+          <span>角色排位</span>
+        </button>
+        <button class="nav-btn" data-tab="swap">
+          <span class="nav-icon">🔄</span>
+          <span>换位复盘</span>
+        </button>
+      </div>
+      <div class="sidebar-footer">
+        <button id="btnReset" class="btn-danger">重置全部数据</button>
+      </div>
+    </nav>
+
+    <main id="main-content">
+      <!-- ===== TAB 1: 玩家偏好登记 ===== -->
+      <section id="tab-players" class="tab-panel active">
+        <div class="panel-header">
+          <h2>玩家偏好登记</h2>
+          <p class="subtitle">建车时录入每位玩家的偏好信息，系统自动生成标签</p>
+        </div>
+
+        <div class="panel-body">
+          <div class="form-card">
+            <h3>添加玩家</h3>
+            <form id="playerForm">
+              <div class="form-row">
+                <div class="form-group">
+                  <label>玩家姓名</label>
+                  <input type="text" id="pName" placeholder="输入姓名" required />
+                </div>
+                <div class="form-group">
+                  <label>性别</label>
+                  <select id="pGender" required>
+                    <option value="">请选择</option>
+                    <option value="male">男</option>
+                    <option value="female">女</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>可接受反串程度</label>
+                  <select id="pCrossGender" required>
+                    <option value="">请选择</option>
+                    <option value="none">不可反串</option>
+                    <option value="light">可轻度反串</option>
+                    <option value="full">可完全反串</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>偏好线型</label>
+                  <select id="pPreference" required>
+                    <option value="">请选择</option>
+                    <option value="emotional">情感线</option>
+                    <option value="deduction">推理线</option>
+                    <option value="both">皆可</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group full-width">
+                  <label>雷点（逗号分隔）</label>
+                  <input type="text" id="pTriggers" placeholder="如：恐怖元素、跳车、背叛亲友" />
+                </div>
+              </div>
+              <button type="submit" class="btn-primary">添加玩家</button>
+            </form>
+          </div>
+
+          <div class="players-list">
+            <div class="list-header">
+              <h3>已登记玩家 <span id="playerCount" class="count-badge">0</span></h3>
+              <div class="filter-bar">
+                <button class="filter-btn active" data-filter="all">全部</button>
+                <button class="filter-btn" data-filter="male">男</button>
+                <button class="filter-btn" data-filter="female">女</button>
+                <button class="filter-btn" data-filter="cross">可反串</button>
+              </div>
+            </div>
+            <div id="playerCards" class="card-grid"></div>
+            <div id="playerEmpty" class="empty-state">
+              <span class="empty-icon">👥</span>
+              <p>暂无玩家，请添加</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== TAB 2: 角色适配排位 ===== -->
+      <section id="tab-roles" class="tab-panel">
+        <div class="panel-header">
+          <h2>角色适配排位</h2>
+          <p class="subtitle">录入剧本角色卡，系统自动计算最佳座位与角色建议</p>
+        </div>
+
+        <div class="panel-body">
+          <div class="form-card">
+            <h3>添加角色</h3>
+            <form id="roleForm">
+              <div class="form-row">
+                <div class="form-group">
+                  <label>角色名</label>
+                  <input type="text" id="rName" placeholder="输入角色名" required />
+                </div>
+                <div class="form-group">
+                  <label>角色性别</label>
+                  <select id="rGender" required>
+                    <option value="">请选择</option>
+                    <option value="male">男</option>
+                    <option value="female">女</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>戏份权重</label>
+                  <select id="rScreenTime" required>
+                    <option value="">请选择</option>
+                    <option value="high">重头戏</option>
+                    <option value="mid">中等</option>
+                    <option value="low">轻量</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>线路类型</label>
+                  <select id="rLineType" required>
+                    <option value="">请选择</option>
+                    <option value="emotional">情感线</option>
+                    <option value="deduction">推理线</option>
+                    <option value="both">综合线</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>CP对象</label>
+                  <select id="rCpPartner">
+                    <option value="">无 / 暂不指定</option>
+                  </select>
+                </div>
+                <div class="form-group checkbox-group">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="rIsKiller" />
+                    <span>凶手角色</span>
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="rHasKeyClue" />
+                    <span>关键线索位</span>
+                  </label>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group full-width">
+                  <label>角色标签（逗号分隔）</label>
+                  <input type="text" id="rTags" placeholder="如：纯爱、腹黑、侦探" />
+                </div>
+              </div>
+              <button type="submit" class="btn-primary">添加角色</button>
+            </form>
+          </div>
+
+          <div class="roles-list">
+            <div class="list-header">
+              <h3>已录入角色 <span id="roleCount" class="count-badge">0</span></h3>
+            </div>
+            <div id="roleCards" class="card-grid"></div>
+            <div id="roleEmpty" class="empty-state">
+              <span class="empty-icon">🃏</span>
+              <p>暂无角色，请添加</p>
+            </div>
+          </div>
+
+          <div class="assign-section" id="assignSection" style="display:none;">
+            <div class="assign-header">
+              <h3>排位结果</h3>
+              <button id="btnAutoAssign" class="btn-accent">开始排位</button>
+            </div>
+            <div id="assignResult" class="assign-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== TAB 3: 一键换位复盘 ===== -->
+      <section id="tab-swap" class="tab-panel">
+        <div class="panel-header">
+          <h2>一键换位复盘</h2>
+          <p class="subtitle">玩家临时抗拒角色？点击即可查看替换方案与影响</p>
+        </div>
+
+        <div class="panel-body">
+          <div id="swapNoAssign" class="empty-state">
+            <span class="empty-icon">🔄</span>
+            <p>请先在"角色排位"中完成排位</p>
+          </div>
+
+          <div id="swapContent" style="display:none;">
+            <div class="swap-current">
+              <h3>当前排位 <button id="btnBackToAssign" class="btn-link">返回排位页 →</button></h3>
+              <div id="swapSeats" class="swap-grid"></div>
+            </div>
+
+            <div id="swapDetail" class="swap-detail" style="display:none;">
+              <div class="swap-detail-header">
+                <h3 id="swapDetailTitle">替换方案</h3>
+                <button id="btnCloseSwap" class="btn-close">✕</button>
+              </div>
+              <div id="swapOptions" class="swap-options"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

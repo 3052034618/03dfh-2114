@@ -2,6 +2,7 @@
   var players = [];
   var roles = [];
   var assignments = [];
+  var swapHistory = [];
   var nextPlayerId = 1;
   var nextRoleId = 1;
   var selectedSwapSeat = null;
@@ -10,14 +11,32 @@
   var currentRejectReason = null;
   var currentSessionId = null;
   var currentTab = "players";
+  var currentHistoryFilter = "all";
+  var isSaving = false;
 
-  var STORAGE_KEY = "juben_sha_sessions_v1";
+  var STORAGE_KEY = "juben_sha_sessions_v2";
   var GENDER_LABEL = { male: "男", female: "女" };
   var CROSS_LABEL = { none: "不可反串", light: "轻度反串", full: "可反串" };
   var PREF_LABEL = { emotional: "情感线", deduction: "推理线", both: "皆可" };
   var SCREEN_LABEL = { high: "重头戏", mid: "中等", low: "轻量" };
   var LINE_LABEL = { emotional: "情感线", deduction: "推理线", both: "综合线" };
-  var REJECT_REASON_LABEL = { cross: "反串抗拒", emotional: "情感线抗拒", killer: "凶手压力", none: "其他原因" };
+  var SLOT_LABEL = { morning: "上午场", afternoon: "下午场", evening: "晚场", midnight: "修仙场" };
+  var REJECT_REASON_LABEL = {
+    cross: "反串抗拒",
+    emotional: "情感线抗拒",
+    killer: "凶手压力",
+    rolefit: "角色不贴脸",
+    trigger: "踩雷点",
+    none: "其他原因"
+  };
+  var REJECT_ICON = {
+    cross: "🚫",
+    emotional: "💔",
+    killer: "🔪",
+    rolefit: "😕",
+    trigger: "⚡",
+    none: "❓"
+  };
 
   function $(sel) { return document.querySelector(sel); }
   function $$(sel) { return document.querySelectorAll(sel); }
@@ -41,17 +60,51 @@
     return "s_" + Date.now() + "_" + Math.random().toString(36).substr(2, 9);
   }
 
+  function getTodayDateStr() {
+    var d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+
+  function getDefaultSlot() {
+    var h = new Date().getHours();
+    if (h < 12) return "morning";
+    if (h < 17) return "afternoon";
+    if (h < 22) return "evening";
+    return "midnight";
+  }
+
+  function setSaveIndicator(status) {
+    var ind = $("#saveIndicator");
+    if (!ind) return;
+    ind.className = "save-indicator " + status;
+    if (status === "saving") ind.textContent = "⏳ 保存中…";
+    else if (status === "error") ind.textContent = "❌ 保存失败";
+    else ind.textContent = "⚡ 已自动保存";
+  }
+
   function getAllSessions() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       return raw ? JSON.parse(raw) : [];
-    } catch (e) { return []; }
+    } catch (e) {
+      console.error("读取存档失败", e);
+      setSaveIndicator("error");
+      return [];
+    }
   }
 
   function saveAllSessions(sessions) {
     try {
+      isSaving = true;
+      setSaveIndicator("saving");
       localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+      setTimeout(function () {
+        isSaving = false;
+        setSaveIndicator("saved");
+      }, 150);
     } catch (e) {
+      isSaving = false;
+      setSaveIndicator("error");
       showToast("保存失败：" + e.message, "error");
     }
   }
@@ -60,9 +113,12 @@
     return {
       id: currentSessionId,
       name: $("#sessionName").value.trim() || "未命名车次",
+      date: $("#sessionDate").value || getTodayDateStr(),
+      slot: $("#sessionSlot").value || getDefaultSlot(),
       players: players,
       roles: roles,
       assignments: assignments,
+      swapHistory: swapHistory,
       nextPlayerId: nextPlayerId,
       nextRoleId: nextRoleId,
       updatedAt: Date.now()
@@ -83,7 +139,8 @@
     }
     saveAllSessions(sessions);
     renderSessionList();
-    if (showMsg !== false) showToast("已保存：" + data.name, "success");
+    updateQuickCopyButtons();
+    if (showMsg === true) showToast("已保存：" + data.name, "success");
   }
 
   function loadSession(sessionId) {
@@ -96,10 +153,13 @@
     players = session.players || [];
     roles = session.roles || [];
     assignments = session.assignments || [];
+    swapHistory = session.swapHistory || [];
     nextPlayerId = session.nextPlayerId || 1;
     nextRoleId = session.nextRoleId || 1;
     currentSessionId = session.id;
     $("#sessionName").value = session.name || "";
+    $("#sessionDate").value = session.date || getTodayDateStr();
+    $("#sessionSlot").value = session.slot || getDefaultSlot();
     $("#sessionSelect").value = session.id;
     swapModeActive = false;
     swapModeSourceIdx = null;
@@ -109,25 +169,107 @@
     showToast("已载入：" + session.name, "success");
   }
 
+  function getPreviousSession() {
+    var sessions = getAllSessions();
+    if (sessions.length < 2) return null;
+    sessions.sort(function (a, b) { return b.updatedAt - a.updatedAt; });
+    if (sessions[0].id === currentSessionId) {
+      return sessions[1] || null;
+    }
+    return sessions[0];
+  }
+
+  function updateQuickCopyButtons() {
+    var prev = getPreviousSession();
+    $("#btnCopyPlayers").disabled = !prev || !prev.players || prev.players.length === 0;
+    $("#btnCopyRoles").disabled = !prev || !prev.roles || prev.roles.length === 0;
+  }
+
+  function copyPreviousPlayers() {
+    var prev = getPreviousSession();
+    if (!prev || !prev.players || prev.players.length === 0) {
+      showToast("没有可复制的上一车玩家", "error");
+      return;
+    }
+    var newPlayers = prev.players.map(function (p) {
+      return {
+        id: nextPlayerId++,
+        name: p.name,
+        gender: p.gender,
+        crossGender: p.crossGender,
+        preference: p.preference,
+        triggers: p.triggers ? p.triggers.slice() : []
+      };
+    });
+    players = players.concat(newPlayers);
+    assignments = [];
+    renderAll();
+    saveCurrentSession(false);
+    showToast("已复制 " + newPlayers.length + " 位玩家", "success");
+  }
+
+  function copyPreviousRoles() {
+    var prev = getPreviousSession();
+    if (!prev || !prev.roles || prev.roles.length === 0) {
+      showToast("没有可复制的上一车角色", "error");
+      return;
+    }
+    var idMap = {};
+    var newRoles = prev.roles.map(function (r) {
+      var newId = nextRoleId++;
+      idMap[r.id] = newId;
+      return {
+        id: newId,
+        name: r.name,
+        gender: r.gender,
+        screenTime: r.screenTime,
+        lineType: r.lineType,
+        cpPartnerId: null,
+        isKiller: r.isKiller,
+        hasKeyClue: r.hasKeyClue,
+        tags: r.tags ? r.tags.slice() : []
+      };
+    });
+    prev.roles.forEach(function (r, idx) {
+      if (r.cpPartnerId && idMap[r.cpPartnerId]) {
+        newRoles[idx].cpPartnerId = idMap[r.cpPartnerId];
+      }
+    });
+    roles = roles.concat(newRoles);
+    assignments = [];
+    renderAll();
+    saveCurrentSession(false);
+    showToast("已复制 " + newRoles.length + " 个角色", "success");
+  }
+
   function renderSessionList() {
     var sessions = getAllSessions();
     var sel = $("#sessionSelect");
     sel.innerHTML = '<option value="">选择车次…</option>';
-    sessions.sort(function (a, b) { return b.updatedAt - a.updatedAt; });
+    var byDate = {};
     sessions.forEach(function (s) {
-      var opt = document.createElement("option");
-      opt.value = s.id;
-      var date = new Date(s.updatedAt);
-      var timeStr = (date.getMonth() + 1) + "/" + date.getDate() + " " +
-        String(date.getHours()).padStart(2, "0") + ":" +
-        String(date.getMinutes()).padStart(2, "0");
-      opt.textContent = s.name + " (" + (s.players ? s.players.length : 0) + "人) · " + timeStr;
-      sel.appendChild(opt);
+      var d = s.date || getTodayDateStr();
+      if (!byDate[d]) byDate[d] = [];
+      byDate[d].push(s);
+    });
+    var dates = Object.keys(byDate).sort().reverse();
+    dates.forEach(function (d) {
+      var group = document.createElement("optgroup");
+      group.label = d;
+      var daySessions = byDate[d].sort(function (a, b) { return a.slot > b.slot ? 1 : -1; });
+      daySessions.forEach(function (s) {
+        var opt = document.createElement("option");
+        opt.value = s.id;
+        var slotText = SLOT_LABEL[s.slot] || "";
+        var playerCount = s.players ? s.players.length : 0;
+        opt.textContent = slotText + " · " + s.name + " (" + playerCount + "人)";
+        group.appendChild(opt);
+      });
+      sel.appendChild(group);
     });
     if (currentSessionId) {
       sel.value = currentSessionId;
     }
-    var hasSessions = sessions.length > 0;
     $("#btnDeleteSession").disabled = !currentSessionId;
   }
 
@@ -136,6 +278,7 @@
     players = [];
     roles = [];
     assignments = [];
+    swapHistory = [];
     nextPlayerId = 1;
     nextRoleId = 1;
     currentSessionId = generateId();
@@ -144,6 +287,8 @@
     selectedSwapSeat = null;
     currentRejectReason = null;
     $("#sessionName").value = "";
+    $("#sessionDate").value = getTodayDateStr();
+    $("#sessionSlot").value = getDefaultSlot();
     renderAll();
     showToast("已新建车次", "success");
     setTimeout(function () { $("#sessionName").focus(); }, 100);
@@ -163,6 +308,7 @@
     players = [];
     roles = [];
     assignments = [];
+    swapHistory = [];
     nextPlayerId = 1;
     nextRoleId = 1;
     currentSessionId = null;
@@ -171,6 +317,8 @@
     selectedSwapSeat = null;
     currentRejectReason = null;
     $("#sessionName").value = "";
+    $("#sessionDate").value = getTodayDateStr();
+    $("#sessionSlot").value = getDefaultSlot();
     renderAll();
     showToast("已删除：" + name, "error");
   }
@@ -179,13 +327,18 @@
     $("#sessionSelect").addEventListener("change", function () {
       var val = this.value;
       if (val) {
+        saveCurrentSession(false);
         loadSession(val);
       }
     });
     $("#btnNewSession").addEventListener("click", createNewSession);
     $("#btnDeleteSession").addEventListener("click", deleteCurrentSession);
-    $("#btnSaveSession").addEventListener("click", function () { saveCurrentSession(true); });
-    $("#sessionName").addEventListener("change", function () {
+    $("#btnCopyPlayers").addEventListener("click", copyPreviousPlayers);
+    $("#btnCopyRoles").addEventListener("click", copyPreviousRoles);
+    $("#sessionName").addEventListener("change", function () { saveCurrentSession(false); });
+    $("#sessionDate").addEventListener("change", function () { saveCurrentSession(false); });
+    $("#sessionSlot").addEventListener("change", function () { saveCurrentSession(false); });
+    window.addEventListener("beforeunload", function () {
       if (currentSessionId) saveCurrentSession(false);
     });
   }
@@ -202,6 +355,7 @@
     var target = $("#tab-" + tabName);
     if (target) target.classList.add("active");
     if (tabName === "swap") renderSwapTab();
+    if (tabName === "history") renderHistoryTab();
   }
 
   function initNav() {
@@ -243,6 +397,7 @@
       $("#playerForm").reset();
       renderPlayers();
       updateAssignSection();
+      saveCurrentSession(false);
       showToast("玩家 " + name + " 已添加", "success");
     });
   }
@@ -293,6 +448,7 @@
         assignments = [];
         renderPlayers();
         updateAssignSection();
+        saveCurrentSession(false);
         if (p) showToast("已移除 " + p.name, "error");
       });
     });
@@ -303,7 +459,12 @@
       btn.addEventListener("click", function () {
         $$(".filter-btn").forEach(function (b) { b.classList.remove("active"); });
         btn.classList.add("active");
-        renderPlayers(btn.dataset.filter);
+        if (btn.closest("#tab-history")) {
+          currentHistoryFilter = btn.dataset.filter;
+          renderHistoryList();
+        } else {
+          renderPlayers(btn.dataset.filter);
+        }
       });
     });
   }
@@ -337,6 +498,7 @@
       renderRoles();
       updateCpSelect();
       updateAssignSection();
+      saveCurrentSession(false);
       showToast("角色 " + name + " 已添加", "success");
     });
   }
@@ -389,6 +551,7 @@
         renderRoles();
         updateCpSelect();
         updateAssignSection();
+        saveCurrentSession(false);
         if (r) showToast("已移除 " + r.name, "error");
       });
     });
@@ -416,12 +579,15 @@
     }
     var btnAuto = $("#btnAutoAssign");
     var btnReAuto = $("#btnReAutoAssign");
+    var btnClearLocks = $("#btnClearLocks");
     if (assignments.length > 0) {
       btnAuto.style.display = "none";
       btnReAuto.style.display = "inline-block";
+      btnClearLocks.style.display = "inline-block";
     } else {
       btnAuto.style.display = "inline-block";
       btnReAuto.style.display = "none";
+      btnClearLocks.style.display = "none";
     }
   }
 
@@ -481,20 +647,62 @@
   function findBestAssignment() {
     if (players.length !== roles.length || players.length === 0) return [];
     var n = players.length;
-    var perm = [];
+    var lockedMap = {};
+    var fixedPlayerIdxs = [];
+    var freeRoleIdxs = [];
+    for (var ri = 0; ri < n; ri++) {
+      if (assignments[ri] && assignments[ri].locked) {
+        var pIdx = players.findIndex(function (p) { return p.id === assignments[ri].playerId; });
+        if (pIdx >= 0) {
+          lockedMap[ri] = pIdx;
+          fixedPlayerIdxs.push(pIdx);
+        }
+      } else {
+        freeRoleIdxs.push(ri);
+      }
+    }
+    var freePlayers = [];
+    for (var pi = 0; pi < n; pi++) {
+      if (fixedPlayerIdxs.indexOf(pi) < 0) freePlayers.push(pi);
+    }
+    if (freePlayers.length === 0) {
+      return assignments.slice();
+    }
+    var result = [];
+    for (var ri2 = 0; ri2 < n; ri2++) {
+      if (lockedMap[ri2] !== undefined) {
+        var p = players[lockedMap[ri2]];
+        var r = roles[ri2];
+        var res = scoreAssignment(p, r);
+        result.push({
+          playerId: p.id,
+          roleId: r.id,
+          score: res.score,
+          conflicts: res.conflicts,
+          locked: true
+        });
+      } else {
+        result.push({ playerId: null, roleId: roles[ri2].id, score: 0, conflicts: [] });
+      }
+    }
+    var m = freePlayers.length;
+    if (m === 0) return result;
     var bestPerm = null;
     var bestScore = -Infinity;
-    for (var i = 0; i < n; i++) perm.push(i);
-    function calcTotalScore(p) {
+    var perm = [];
+    for (var i = 0; i < m; i++) perm.push(i);
+    function calcScore(p) {
       var total = 0;
-      for (var i = 0; i < n; i++) {
-        total += scoreAssignment(players[p[i]], roles[i]).score;
+      for (var i = 0; i < m; i++) {
+        var pIdx = freePlayers[p[i]];
+        var rIdx = freeRoleIdxs[i];
+        total += scoreAssignment(players[pIdx], roles[rIdx]).score;
       }
       return total;
     }
     function permute(arr, l) {
       if (l === arr.length - 1) {
-        var s = calcTotalScore(arr);
+        var s = calcScore(arr);
         if (s > bestScore) { bestScore = s; bestPerm = arr.slice(); }
         return;
       }
@@ -504,30 +712,56 @@
         tmp = arr[l]; arr[l] = arr[i]; arr[i] = tmp;
       }
     }
-    if (n <= 8) {
+    if (m <= 8) {
       permute(perm, 0);
     } else {
       bestPerm = perm.slice();
       var used = {};
-      for (var ri = 0; ri < n; ri++) {
+      for (var fri = 0; fri < m; fri++) {
         var bestPi = -1;
         var bestPs = -Infinity;
-        for (var pi = 0; pi < n; pi++) {
-          if (used[pi]) continue;
-          var sc = scoreAssignment(players[pi], roles[ri]).score;
-          if (sc > bestPs) { bestPs = sc; bestPi = pi; }
+        for (var fpi = 0; fpi < m; fpi++) {
+          if (used[fpi]) continue;
+          var sc = scoreAssignment(players[freePlayers[fpi]], roles[freeRoleIdxs[fri]]).score;
+          if (sc > bestPs) { bestPs = sc; bestPi = fpi; }
         }
-        bestPerm[ri] = bestPi;
+        bestPerm[fri] = bestPi;
         used[bestPi] = true;
       }
     }
-    var result = [];
-    for (var ri2 = 0; ri2 < n; ri2++) {
-      var pi2 = bestPerm[ri2];
-      var res = scoreAssignment(players[pi2], roles[ri2]);
-      result.push({ playerId: players[pi2].id, roleId: roles[ri2].id, score: res.score, conflicts: res.conflicts });
+    for (var fri2 = 0; fri2 < m; fri2++) {
+      var pIdx2 = freePlayers[bestPerm[fri2]];
+      var rIdx2 = freeRoleIdxs[fri2];
+      var res2 = scoreAssignment(players[pIdx2], roles[rIdx2]);
+      result[rIdx2] = {
+        playerId: players[pIdx2].id,
+        roleId: roles[rIdx2].id,
+        score: res2.score,
+        conflicts: res2.conflicts,
+        locked: false
+      };
     }
     return result;
+  }
+
+  function toggleLock(idx) {
+    if (!assignments[idx]) return;
+    assignments[idx].locked = !assignments[idx].locked;
+    renderAssignments();
+    saveCurrentSession(false);
+    if (assignments[idx].locked) {
+      showToast("座位 " + (idx + 1) + " 已锁定", "success");
+    } else {
+      showToast("座位 " + (idx + 1) + " 已解锁", "success");
+    }
+  }
+
+  function clearAllLocks() {
+    if (!confirm("确定要清除所有座位的锁定状态吗？")) return;
+    assignments.forEach(function (a) { a.locked = false; });
+    renderAssignments();
+    saveCurrentSession(false);
+    showToast("已清除所有锁定", "success");
   }
 
   function renderAssignments() {
@@ -540,6 +774,7 @@
       if (!p || !r) return "";
       var hasConflict = a.conflicts.some(function (c) { return c.type === "danger" || c.type === "warning"; });
       var cardClass = hasConflict ? "has-conflict" : "no-conflict";
+      if (a.locked) cardClass += " locked";
       if (swapModeActive) cardClass += " swap-mode";
       if (swapModeActive && idx === swapModeSourceIdx) cardClass += " swap-source";
       if (swapModeActive && swapModeSourceIdx !== null && idx !== swapModeSourceIdx) cardClass += " swap-target";
@@ -567,12 +802,17 @@
       var playerTags = "";
       playerTags += '<span class="tag tag-cross-' + p.crossGender + '" style="font-size:10px;padding:1px 6px">' + CROSS_LABEL[p.crossGender] + "</span>";
       playerTags += '<span class="tag tag-' + p.preference + '" style="font-size:10px;padding:1px 6px">' + PREF_LABEL[p.preference] + "</span>";
-      var upDisabled = idx === 0 ? "disabled" : "";
-      var downDisabled = idx === assignments.length - 1 ? "disabled" : "";
+      var upDisabled = (idx === 0 || a.locked) ? "disabled" : "";
+      var downDisabled = (idx === assignments.length - 1 || a.locked) ? "disabled" : "";
       var swapBtnActive = swapModeActive ? "active" : "";
+      var lockBtnActive = a.locked ? "active" : "";
+      var lockIcon = a.locked ? "🔒" : "🔓";
+      var lockedBadge = a.locked ? '<div class="locked-badge"><span class="lock-icon">🔒</span>已锁定</div>' : "";
       return '<div class="assign-card ' + cardClass + '" data-idx="' + idx + '">' +
         '<div class="assign-seat-num">座位 ' + (idx + 1) + "</div>" +
-        '<button class="swap-toggle-btn ' + swapBtnActive + '" title="选择对调座位" data-idx="' + idx + '">↔️</button>' +
+        lockedBadge +
+        '<button class="lock-btn ' + lockBtnActive + '" title="锁定/解锁座位" data-idx="' + idx + '">' + lockIcon + '</button>' +
+        '<button class="swap-toggle-btn ' + swapBtnActive + '" title="选择对调座位" data-idx="' + idx + '" ' + (a.locked ? "disabled" : "") + '>↔️</button>' +
         '<div class="seat-controls">' +
           '<button class="seat-control-btn" data-action="up" data-idx="' + idx + '" title="上移" ' + upDisabled + '>↑</button>' +
           '<button class="seat-control-btn" data-action="down" data-idx="' + idx + '" title="下移" ' + downDisabled + '>↓</button>' +
@@ -616,8 +856,16 @@
     $("#assignResult").querySelectorAll(".swap-toggle-btn").forEach(function (btn) {
       btn.addEventListener("click", function (e) {
         e.stopPropagation();
+        if (btn.disabled) return;
         var idx = parseInt(btn.dataset.idx);
         toggleSwapMode(idx);
+      });
+    });
+    $("#assignResult").querySelectorAll(".lock-btn").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var idx = parseInt(btn.dataset.idx);
+        toggleLock(idx);
       });
     });
     $("#assignResult").querySelectorAll(".assign-card").forEach(function (card) {
@@ -625,7 +873,15 @@
         if (!swapModeActive) return;
         e.stopPropagation();
         var idx = parseInt(card.dataset.idx);
+        if (assignments[idx] && assignments[idx].locked) {
+          showToast("该座位已锁定，无法对调", "error");
+          return;
+        }
         if (swapModeSourceIdx !== null && idx !== swapModeSourceIdx) {
+          if (assignments[swapModeSourceIdx] && assignments[swapModeSourceIdx].locked) {
+            showToast("源座位已锁定，无法对调", "error");
+            return;
+          }
           moveSeat(swapModeSourceIdx, idx, true);
           swapModeActive = false;
           swapModeSourceIdx = null;
@@ -643,7 +899,7 @@
     if (!swapModeActive) {
       swapModeActive = true;
       swapModeSourceIdx = idx;
-      showToast("请点击另一个座位完成对调", "success");
+      showToast("请点击另一个座位完成对调（锁定座位不可动）", "success");
     } else if (swapModeSourceIdx === idx) {
       swapModeActive = false;
       swapModeSourceIdx = null;
@@ -657,6 +913,14 @@
 
   function moveSeat(fromIdx, toIdx, isSwap) {
     if (fromIdx === toIdx) return;
+    if (assignments[fromIdx] && assignments[fromIdx].locked) {
+      showToast("源座位已锁定，无法移动", "error");
+      return;
+    }
+    if (assignments[toIdx] && assignments[toIdx].locked) {
+      showToast("目标座位已锁定，无法移动", "error");
+      return;
+    }
     var tmp = assignments[fromIdx];
     if (isSwap) {
       assignments[fromIdx] = assignments[toIdx];
@@ -677,10 +941,18 @@
     } else {
       if (fromIdx < toIdx) {
         for (var i = fromIdx; i < toIdx; i++) {
+          if (assignments[i + 1] && assignments[i + 1].locked) {
+            showToast("座位 " + (i + 2) + " 已锁定，无法移动", "error");
+            return;
+          }
           assignments[i] = assignments[i + 1];
         }
       } else {
         for (var j = fromIdx; j > toIdx; j--) {
+          if (assignments[j - 1] && assignments[j - 1].locked) {
+            showToast("座位 " + j + " 已锁定，无法移动", "error");
+            return;
+          }
           assignments[j] = assignments[j - 1];
         }
       }
@@ -700,6 +972,7 @@
     if ($("#tab-swap").classList.contains("active")) {
       renderSwapSeats();
     }
+    saveCurrentSession(false);
   }
 
   function findCpPairs() {
@@ -722,9 +995,14 @@
       runAutoAssign();
     });
     $("#btnReAutoAssign").addEventListener("click", function () {
-      if (!confirm("重新排位将覆盖当前手动调整的结果，确定继续？")) return;
+      var hasLocked = assignments.some(function (a) { return a.locked; });
+      var msg = hasLocked
+        ? "重新排位将保留锁定座位，覆盖其他手动调整的结果，确定继续？"
+        : "重新排位将覆盖当前手动调整的结果，确定继续？";
+      if (!confirm(msg)) return;
       runAutoAssign();
     });
+    $("#btnClearLocks").addEventListener("click", clearAllLocks);
   }
 
   function runAutoAssign() {
@@ -741,7 +1019,13 @@
     swapModeSourceIdx = null;
     renderAssignments();
     updateAssignSection();
-    showToast("排位完成！共 " + assignments.length + " 个座位", "success");
+    saveCurrentSession(false);
+    var lockedCount = assignments.filter(function (a) { return a.locked; }).length;
+    if (lockedCount > 0) {
+      showToast("排位完成！共 " + assignments.length + " 个座位（已保留 " + lockedCount + " 个锁定座位）", "success");
+    } else {
+      showToast("排位完成！共 " + assignments.length + " 个座位", "success");
+    }
   }
 
   function renderSwapTab() {
@@ -771,8 +1055,10 @@
       var conflictMini = a.conflicts.map(function (c) {
         return '<span class="mini-tag ' + (c.type === "danger" ? "conflict" : "warn") + '">' + c.icon + " " + esc(c.text.substring(0, 12)) + "</span>";
       }).join(" ");
-      return '<div class="swap-seat" data-idx="' + idx + '">' +
+      var lockedBadge = a.locked ? '<span class="mini-tag warn" style="position:absolute;top:8px;right:12px;">🔒 锁定</span>' : "";
+      return '<div class="swap-seat" data-idx="' + idx + '" style="position:relative;">' +
         '<span class="swap-hint">点击换位</span>' +
+        lockedBadge +
         '<div class="swap-seat-header">' +
           '<div class="swap-seat-avatar ' + p.gender + '">' + (p.gender === "male" ? "♂" : "♀") + "</div>" +
           '<div><div class="swap-seat-player">' + esc(p.name) + '</div>' +
@@ -783,9 +1069,13 @@
     }).join("");
     container.querySelectorAll(".swap-seat").forEach(function (seat) {
       seat.addEventListener("click", function () {
+        var idx = parseInt(seat.dataset.idx);
+        if (assignments[idx] && assignments[idx].locked) {
+          showToast("该座位已锁定，无法换位", "error");
+          return;
+        }
         container.querySelectorAll(".swap-seat").forEach(function (s) { s.classList.remove("selected"); });
         seat.classList.add("selected");
-        var idx = parseInt(seat.dataset.idx);
         selectedSwapSeat = idx;
         currentRejectReason = null;
         clearRejectReasonSelection();
@@ -856,6 +1146,27 @@
         bonus += 15;
         details.push("对调后" + tp.name + "不再拿凶手");
       }
+    } else if (rejectReason === "rolefit") {
+      if (op.preference === tr.lineType || op.preference === "both") {
+        bonus += 18;
+        details.push(op.name + "偏好匹配角色线路");
+      }
+      if (op.gender === tr.gender) {
+        bonus += 12;
+        details.push(op.name + "性别匹配角色");
+      }
+    } else if (rejectReason === "trigger") {
+      var pTriggers = tp.triggers || [];
+      var hasTrigger = false;
+      (tr.tags || []).forEach(function (tag) {
+        pTriggers.forEach(function (t) {
+          if (tag.indexOf(t) >= 0 || t.indexOf(tag) >= 0) hasTrigger = true;
+        });
+      });
+      if (!hasTrigger) {
+        bonus += 20;
+        details.push(op.name + "与角色无雷点冲突");
+      }
     }
     candidate.reasonBonus = bonus;
     candidate.reasonDetails = details;
@@ -878,6 +1189,7 @@
     var swapCandidates = [];
     for (var i = 0; i < assignments.length; i++) {
       if (i === targetIdx) continue;
+      if (assignments[i] && assignments[i].locked) continue;
       var otherAssign = assignments[i];
       var op = players.find(function (x) { return x.id === otherAssign.playerId; });
       var or2 = roles.find(function (x) { return x.id === otherAssign.roleId; });
@@ -977,6 +1289,10 @@
       if (bTotal !== aTotal) return bTotal - aTotal;
       return b.reasonBonus - a.reasonBonus;
     });
+    if (swapCandidates.length === 0) {
+      options.innerHTML = '<div style="text-align:center;padding:24px;color:var(--warning)">没有可对调的人选（其他座位可能已锁定）</div>';
+      return;
+    }
     options.innerHTML = swapCandidates.map(function (c) {
       var impactHtml = c.impacts.map(function (imp) {
         return '<div class="impact-item ' + imp.type + '">' +
@@ -1015,7 +1331,54 @@
     });
   }
 
+  function recordSwapHistory(idx1, idx2, reason) {
+    var a1 = assignments[idx1];
+    var a2 = assignments[idx2];
+    var p1 = players.find(function (x) { return x.id === a1.playerId; });
+    var p2 = players.find(function (x) { return x.id === a2.playerId; });
+    var r1 = roles.find(function (x) { return x.id === a1.roleId; });
+    var r2 = roles.find(function (x) { return x.id === a2.roleId; });
+    var record1 = {
+      id: Date.now() + "_1",
+      timestamp: Date.now(),
+      playerId: p1.id,
+      playerName: p1.name,
+      oldRoleId: r1.id,
+      oldRoleName: r1.name,
+      newRoleId: r2.id,
+      newRoleName: r2.name,
+      swappedWithPlayerId: p2.id,
+      swappedWithPlayerName: p2.name,
+      reason: reason
+    };
+    var record2 = {
+      id: Date.now() + "_2",
+      timestamp: Date.now(),
+      playerId: p2.id,
+      playerName: p2.name,
+      oldRoleId: r2.id,
+      oldRoleName: r2.name,
+      newRoleId: r1.id,
+      newRoleName: r1.name,
+      swappedWithPlayerId: p1.id,
+      swappedWithPlayerName: p1.name,
+      reason: reason
+    };
+    swapHistory.unshift(record1, record2);
+    if (swapHistory.length > 200) swapHistory = swapHistory.slice(0, 200);
+  }
+
   function executeSwap(idx1, idx2) {
+    if (assignments[idx1] && assignments[idx1].locked) {
+      showToast("座位 " + (idx1 + 1) + " 已锁定，无法换位", "error");
+      return;
+    }
+    if (assignments[idx2] && assignments[idx2].locked) {
+      showToast("座位 " + (idx2 + 1) + " 已锁定，无法换位", "error");
+      return;
+    }
+    var reason = currentRejectReason || "none";
+    recordSwapHistory(idx1, idx2, reason);
     var tmpPlayer = assignments[idx1].playerId;
     assignments[idx1].playerId = assignments[idx2].playerId;
     assignments[idx2].playerId = tmpPlayer;
@@ -1034,19 +1397,20 @@
     selectedSwapSeat = null;
     currentRejectReason = null;
     clearRejectReasonSelection();
-    $("#swapDetail").style.display = "none";
-    renderSwapSeats();
     renderAssignments();
-    showToast("换位成功！", "success");
+    renderSwapSeats();
+    $("#swapDetail").style.display = "none";
+    saveCurrentSession(false);
+    showToast("已完成换位：" + p1.name + " ↔ " + p2.name, "success");
   }
 
   function initSwap() {
-    $("#btnCloseSwap").addEventListener("click", function () {
+    $("#btnCloseSwapDetail").addEventListener("click", function () {
       $("#swapDetail").style.display = "none";
       selectedSwapSeat = null;
       currentRejectReason = null;
       clearRejectReasonSelection();
-      $$(".swap-seat").forEach(function (s) { s.classList.remove("selected"); });
+      $("#swapSeats").querySelectorAll(".swap-seat").forEach(function (s) { s.classList.remove("selected"); });
     });
     $("#btnBackToAssign").addEventListener("click", function () {
       switchTab("roles");
@@ -1054,76 +1418,134 @@
   }
 
   function initReset() {
-    $("#btnReset").addEventListener("click", function () {
-      if (!confirm("确定要清空当前车次的全部数据吗？")) return;
+    $("#btnResetAll").addEventListener("click", function () {
+      if (!confirm("确定要清空当前车次的所有数据吗？此操作不可撤销。")) return;
       players = [];
       roles = [];
       assignments = [];
+      swapHistory = [];
       nextPlayerId = 1;
       nextRoleId = 1;
-      swapModeActive = false;
-      swapModeSourceIdx = null;
-      selectedSwapSeat = null;
-      currentRejectReason = null;
       renderAll();
-      showToast("已清空当前车次数据", "error");
+      saveCurrentSession(false);
+      showToast("已清空所有数据", "error");
     });
+  }
+
+  function renderHistoryTab() {
+    var total = swapHistory.length / 2;
+    var reasonStats = {};
+    swapHistory.forEach(function (r) {
+      if (!reasonStats[r.reason]) reasonStats[r.reason] = 0;
+      reasonStats[r.reason]++;
+    });
+    Object.keys(reasonStats).forEach(function (k) { reasonStats[k] = Math.round(reasonStats[k] / 2); });
+    var statsHtml = '<div class="stat-grid">';
+    statsHtml += '<div class="stat-card"><div class="stat-value">' + total + '</div><div class="stat-label">总换位次数</div></div>';
+    statsHtml += '<div class="stat-card"><div class="stat-value">' + (reasonStats.cross || 0) + '</div><div class="stat-label">🚫 反串抗拒</div></div>';
+    statsHtml += '<div class="stat-card"><div class="stat-value">' + (reasonStats.emotional || 0) + '</div><div class="stat-label">💔 情感线抗拒</div></div>';
+    statsHtml += '<div class="stat-card"><div class="stat-value">' + (reasonStats.killer || 0) + '</div><div class="stat-label">🔪 凶手压力</div></div>';
+    statsHtml += '<div class="stat-card"><div class="stat-value">' + (reasonStats.rolefit || 0) + '</div><div class="stat-label">😕 角色不贴脸</div></div>';
+    statsHtml += '<div class="stat-card"><div class="stat-value">' + (reasonStats.trigger || 0) + '</div><div class="stat-label">⚡ 踩雷点</div></div>';
+    statsHtml += '</div>';
+    $("#historyStats").innerHTML = statsHtml;
+    renderHistoryList(currentHistoryFilter);
+  }
+
+  function renderHistoryList(filter) {
+    var container = $("#historyList");
+    var empty = $("#historyEmpty");
+    var records = swapHistory.slice();
+    if (filter && filter !== "all") {
+      records = records.filter(function (r) { return r.reason === filter; });
+    }
+    if (records.length === 0) {
+      container.innerHTML = "";
+      empty.style.display = "flex";
+      return;
+    }
+    empty.style.display = "none";
+    var processedPairs = {};
+    var html = "";
+    for (var i = 0; i < records.length; i++) {
+      var r = records[i];
+      if (processedPairs[r.id]) continue;
+      var pairId = r.id.replace(/_[12]$/, "");
+      var pairKey = pairId + "_" + r.playerId + "_" + r.swappedWithPlayerId;
+      var reverseKey = pairId + "_" + r.swappedWithPlayerId + "_" + r.playerId;
+      if (processedPairs[reverseKey]) continue;
+      processedPairs[pairKey] = true;
+      var d = new Date(r.timestamp);
+      var timeStr = d.getHours().toString().padStart(2, "0") + ":" + d.getMinutes().toString().padStart(2, "0") + ":" + d.getSeconds().toString().padStart(2, "0");
+      var reasonIcon = REJECT_ICON[r.reason] || "❓";
+      var reasonText = REJECT_REASON_LABEL[r.reason] || "其他";
+      html += '<div class="history-card">' +
+        '<div class="history-header">' +
+          '<span class="history-time">' + timeStr + '</span>' +
+          '<span class="history-reason-badge">' + reasonIcon + " " + reasonText + '</span>' +
+        '</div>' +
+        '<div class="history-swap-flow">' +
+          '<div class="history-player-box">' +
+            '<div class="history-player-name">' + esc(r.playerName) + '</div>' +
+            '<div class="history-role-change">' +
+              '<span class="history-role old">' + esc(r.oldRoleName) + '</span>' +
+              '<span class="history-arrow">→</span>' +
+              '<span class="history-role new">' + esc(r.newRoleName) + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="history-swap-icon">⇄</div>' +
+          '<div class="history-player-box">' +
+            '<div class="history-player-name">' + esc(r.swappedWithPlayerName) + '</div>' +
+            '<div class="history-role-change">' +
+              '<span class="history-role old">' + esc(r.newRoleName) + '</span>' +
+              '<span class="history-arrow">→</span>' +
+              '<span class="history-role new">' + esc(r.oldRoleName) + '</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }
+    if (html === "") {
+      container.innerHTML = "";
+      empty.style.display = "flex";
+    } else {
+      container.innerHTML = html;
+    }
   }
 
   function renderAll() {
     renderPlayers();
     renderRoles();
     updateCpSelect();
-    renderAssignments();
     updateAssignSection();
-    renderSessionList();
-    if (currentTab === "swap") {
-      renderSwapTab();
-    }
+    renderAssignments();
+    updateQuickCopyButtons();
+    if (currentTab === "swap") renderSwapTab();
+    if (currentTab === "history") renderHistoryTab();
   }
 
   function init() {
+    $("#sessionDate").value = getTodayDateStr();
+    $("#sessionSlot").value = getDefaultSlot();
     initSessionManager();
     initNav();
     initPlayerForm();
-    initFilter();
     initRoleForm();
+    initFilter();
     initAutoAssign();
-    initSwap();
     initRejectReasons();
+    initSwap();
     initReset();
-    renderSessionList();
+    currentSessionId = null;
     var sessions = getAllSessions();
     if (sessions.length > 0) {
       sessions.sort(function (a, b) { return b.updatedAt - a.updatedAt; });
       loadSession(sessions[0].id);
     } else {
-      renderAll();
+      createNewSession();
     }
-    var autoSaveTimer = null;
-    var scheduleAutoSave = function () {
-      if (autoSaveTimer) clearTimeout(autoSaveTimer);
-      autoSaveTimer = setTimeout(function () {
-        if (currentSessionId && (players.length > 0 || roles.length > 0)) {
-          saveCurrentSession(false);
-        }
-      }, 3000);
-    };
-    var origRenderPlayers = renderPlayers;
-    window.renderPlayers = function (filter) {
-      origRenderPlayers(filter);
-      scheduleAutoSave();
-    };
-    var origRenderRoles = renderRoles;
-    window.renderRoles = function () {
-      origRenderRoles();
-      scheduleAutoSave();
-    };
-    var origRenderAssignments = renderAssignments;
-    window.renderAssignments = function () {
-      origRenderAssignments();
-      scheduleAutoSave();
-    };
+    renderAll();
+    setSaveIndicator("saved");
   }
 
   document.addEventListener("DOMContentLoaded", init);

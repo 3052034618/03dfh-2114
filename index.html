@@ -15,7 +15,7 @@
       </div>
 
       <div class="session-info">
-        <label>当前车次</label>
+        <label>车次管理</label>
         <div class="session-selector">
           <select id="sessionSelect">
             <option value="">选择车次…</option>
@@ -23,14 +23,32 @@
           <div class="session-actions">
             <button id="btnNewSession" class="btn-icon" title="新建车次">➕</button>
             <button id="btnDeleteSession" class="btn-icon" title="删除车次">🗑️</button>
-            <button id="btnSaveSession" class="btn-icon" title="保存">💾</button>
           </div>
         </div>
       </div>
 
       <div class="session-info">
-        <label>车次名称</label>
-        <input type="text" id="sessionName" placeholder="如：下午场1号车" />
+        <label>场次信息</label>
+        <div class="session-meta">
+          <div class="session-meta-row">
+            <input type="date" id="sessionDate" />
+            <select id="sessionSlot">
+              <option value="morning">上午场</option>
+              <option value="afternoon">下午场</option>
+              <option value="evening">晚场</option>
+              <option value="midnight">修仙场</option>
+            </select>
+          </div>
+          <input type="text" id="sessionName" placeholder="车次名称（如：1号车）" />
+        </div>
+      </div>
+
+      <div class="session-info">
+        <label>快速复制</label>
+        <div class="quick-actions">
+          <button id="btnCopyPlayers" class="btn-quick" disabled>📋 复制上一车玩家</button>
+          <button id="btnCopyRoles" class="btn-quick" disabled>🃏 复制上一车角色</button>
+        </div>
       </div>
 
       <div class="nav-items">
@@ -46,9 +64,16 @@
           <span class="nav-icon">🔄</span>
           <span>换位复盘</span>
         </button>
+        <button class="nav-btn" data-tab="history">
+          <span class="nav-icon">📝</span>
+          <span>换位历史</span>
+        </button>
       </div>
       <div class="sidebar-footer">
-        <button id="btnReset" class="btn-danger">清空当前车次数据</button>
+        <div class="save-status">
+          <span class="save-indicator" id="saveIndicator">⚡ 自动保存已开启</span>
+        </div>
+        <button id="btnResetAll" class="btn-danger">清空当前车次数据</button>
       </div>
     </nav>
 
@@ -213,10 +238,11 @@
 
           <div class="assign-section" id="assignSection" style="display:none;">
             <div class="assign-header">
-              <h3>排位结果 <span class="subtitle-inline">（支持手动微调座位）</span></h3>
+              <h3>排位结果 <span class="subtitle-inline">（点击 🔒 锁定座位，再排时保持不变）</span></h3>
               <div class="btn-group">
                 <button id="btnAutoAssign" class="btn-accent">开始排位</button>
                 <button id="btnReAutoAssign" class="btn-secondary" style="display:none;">重新排位</button>
+                <button id="btnClearLocks" class="btn-secondary" style="display:none;">🔓 清除所有锁定</button>
               </div>
             </div>
             <div id="assignResult" class="assign-grid"></div>
@@ -246,7 +272,7 @@
             <div id="swapDetail" class="swap-detail" style="display:none;">
               <div class="swap-detail-header">
                 <h3 id="swapDetailTitle">替换方案</h3>
-                <button id="btnCloseSwap" class="btn-close">✕</button>
+                <button id="btnCloseSwapDetail" class="btn-close">✕</button>
               </div>
 
               <div class="reject-reason-section">
@@ -264,6 +290,14 @@
                     <span class="reason-icon">🔪</span>
                     <span>凶手压力</span>
                   </button>
+                  <button class="reject-reason-btn" data-reason="rolefit">
+                    <span class="reason-icon">😕</span>
+                    <span>角色不贴脸</span>
+                  </button>
+                  <button class="reject-reason-btn" data-reason="trigger">
+                    <span class="reason-icon">⚡</span>
+                    <span>踩雷点</span>
+                  </button>
                   <button class="reject-reason-btn" data-reason="none">
                     <span class="reason-icon">❓</span>
                     <span>其他原因</span>
@@ -272,6 +306,38 @@
               </div>
 
               <div id="swapOptions" class="swap-options"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== TAB 4: 换位历史 ===== -->
+      <section id="tab-history" class="tab-panel">
+        <div class="panel-header">
+          <h2>换位处理记录</h2>
+          <p class="subtitle">查看每次换位的原因和结果，方便复盘</p>
+        </div>
+
+        <div class="panel-body">
+          <div class="history-stats" id="historyStats"></div>
+
+          <div class="history-list">
+            <div class="list-header">
+              <h3>换位记录 <span id="historyCount" class="count-badge">0</span></h3>
+              <div class="filter-bar">
+                <button class="filter-btn active" data-filter="all">全部原因</button>
+                <button class="filter-btn" data-filter="cross">反串抗拒</button>
+                <button class="filter-btn" data-filter="killer">凶手压力</button>
+                <button class="filter-btn" data-filter="emotional">情感抗拒</button>
+                <button class="filter-btn" data-filter="rolefit">角色不贴脸</button>
+                <button class="filter-btn" data-filter="trigger">踩雷点</button>
+                <button class="filter-btn" data-filter="none">其他</button>
+              </div>
+            </div>
+            <div id="historyList" class="history-grid"></div>
+            <div id="historyEmpty" class="empty-state">
+              <span class="empty-icon">📝</span>
+              <p>暂无换位记录</p>
             </div>
           </div>
         </div>

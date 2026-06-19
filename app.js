@@ -3,6 +3,7 @@
   var roles = [];
   var assignments = [];
   var swapHistory = [];
+  var swapReviewed = true;
   var nextPlayerId = 1;
   var nextRoleId = 1;
   var selectedSwapSeat = null;
@@ -121,6 +122,7 @@
       roles: roles,
       assignments: assignments,
       swapHistory: swapHistory,
+      swapReviewed: swapReviewed !== false,
       nextPlayerId: nextPlayerId,
       nextRoleId: nextRoleId,
       updatedAt: Date.now()
@@ -156,6 +158,7 @@
     roles = session.roles || [];
     assignments = session.assignments || [];
     swapHistory = session.swapHistory || [];
+    swapReviewed = session.swapReviewed === undefined ? true : !!session.swapReviewed;
     nextPlayerId = session.nextPlayerId || 1;
     nextRoleId = session.nextRoleId || 1;
     currentSessionId = session.id;
@@ -295,8 +298,9 @@
         totalPlayers += pCount;
         var hasAssignment = s.assignments && s.assignments.length > 0;
         var hasSwapHistory = s.swapHistory && s.swapHistory.length > 0;
-        var tagClass = hasSwapHistory ? "has-swap" : (hasAssignment ? "assigned" : "pending");
-        var tagIcon = hasSwapHistory ? "🔄" : (hasAssignment ? "✅" : "⏳");
+        var pendingReview = hasSwapHistory && s.swapReviewed === false;
+        var tagClass = pendingReview ? "has-swap" : (hasAssignment ? "assigned" : "pending");
+        var tagIcon = pendingReview ? "�" : (hasAssignment ? "✅" : "⏳");
         var clickAttr = 'data-session-id="' + s.id + '"';
         tagsHtml += '<span class="overview-session-tag ' + tagClass + '" ' + clickAttr + '>' + tagIcon + " " + esc(s.name) + "(" + pCount + "人)</span>";
       });
@@ -373,18 +377,20 @@
     }
     if (swapHistory.length > 0) {
       html += '<div class="export-section"><h4>🔄 换位记录</h4>';
-      var processedPairs = {};
+      var processedPairIds = {};
       for (var i = 0; i < swapHistory.length; i++) {
         var r = swapHistory[i];
-        if (processedPairs[r.id]) continue;
         var pairId = r.id.replace(/_[12]$/, "");
-        var pairKey = pairId + "_" + r.playerId + "_" + r.swappedWithPlayerId;
-        if (processedPairs[pairKey]) continue;
-        processedPairs[pairKey] = true;
+        if (processedPairIds[pairId]) continue;
+        processedPairIds[pairId] = true;
         var d = new Date(r.timestamp);
         var timeStr = d.getHours().toString().padStart(2, "0") + ":" + d.getMinutes().toString().padStart(2, "0");
         var reasonText = REJECT_REASON_LABEL[r.reason] || "其他";
-        html += '<div class="export-swap-record"><strong>' + timeStr + "</strong> " + esc(r.playerName) + ": " + esc(r.oldRoleName) + " → " + esc(r.newRoleName) + " ⇄ " + esc(r.swappedWithPlayerName) + " | 原因: " + reasonText + "</div>";
+        html += '<div class="export-swap-record">' +
+          '<strong>' + timeStr + '</strong>　原因：' + reasonText + '<br/>' +
+          '&nbsp;&nbsp;👤 ' + esc(r.playerName) + '：' + esc(r.oldRoleName) + ' → <strong>' + esc(r.newRoleName) + '</strong><br/>' +
+          '&nbsp;&nbsp;👤 ' + esc(r.swappedWithPlayerName) + '：' + esc(r.newRoleName) + ' → <strong>' + esc(r.oldRoleName) + '</strong>' +
+        "</div>";
       }
       html += "</div>";
     }
@@ -482,7 +488,13 @@
       };
     });
     players = players.concat(newPlayers);
-    newPlayers.forEach(function (p) { savePlayerToDB(p); });
+    (function ensureOnlyNewSaved() {
+      var db = getPlayerDB();
+      newPlayers.forEach(function (p) {
+        var exists = db.some(function (d) { return d.name === p.name; });
+        if (!exists) savePlayerToDB(p);
+      });
+    })();
     assignments = [];
     renderAll();
     saveCurrentSession(false);
@@ -561,6 +573,7 @@
     roles = [];
     assignments = [];
     swapHistory = [];
+    swapReviewed = true;
     nextPlayerId = 1;
     nextRoleId = 1;
     currentSessionId = generateId();
@@ -675,7 +688,13 @@
         preference: preference,
         triggers: triggers ? triggers.split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean) : []
       });
-      savePlayerToDB(players[players.length - 1]);
+      var db = getPlayerDB();
+      var exists = db.some(function (p) { return p.name === name; });
+      if (!exists) {
+        savePlayerToDB(players[players.length - 1]);
+      } else {
+        showToast("常客信息：已按当前车临时录入，可点卡片【💾】更新档案", "warning", 3000);
+      }
       assignments = [];
       $("#playerForm").reset();
       renderPlayers();
@@ -713,7 +732,10 @@
         '<div class="player-card-header">' +
           '<span class="player-name">' + esc(p.name) + '</span>' +
           '<span class="player-gender ' + p.gender + '">' + (p.gender === "male" ? "♂" : "♀") + '</span>' +
-          '<button class="btn-remove" data-id="' + p.id + '" title="移除">✕</button>' +
+          '<div style="display:flex;gap:4px;">' +
+            '<button class="btn-update-db" data-id="' + p.id + '" title="更新到常客档案" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;padding:2px 4px;border-radius:4px;">💾</button>' +
+            '<button class="btn-remove" data-id="' + p.id + '" title="移除" style="background:none;border:none;color:var(--danger);cursor:pointer;padding:2px 4px;border-radius:4px;">✕</button>' +
+          "</div>" +
         "</div>" +
         '<div class="tag-list">' +
           '<span class="tag ' + crossTag + '">' + CROSS_LABEL[p.crossGender] + '</span>' +
@@ -733,6 +755,16 @@
         updateAssignSection();
         saveCurrentSession(false);
         if (p) showToast("已移除 " + p.name, "error");
+      });
+    });
+    container.querySelectorAll(".btn-update-db").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var id = parseInt(btn.dataset.id);
+        var p = players.find(function (x) { return x.id === id; });
+        if (!p) return;
+        savePlayerToDB(p);
+        showToast(p.name + " 的资料已更新到常客库", "success");
       });
     });
   }
@@ -1662,6 +1694,7 @@
     }
     var reason = currentRejectReason || "none";
     recordSwapHistory(idx1, idx2, reason);
+    swapReviewed = false;
     var tmpPlayer = assignments[idx1].playerId;
     assignments[idx1].playerId = assignments[idx2].playerId;
     assignments[idx2].playerId = tmpPlayer;
@@ -1707,11 +1740,28 @@
       roles = [];
       assignments = [];
       swapHistory = [];
+      swapReviewed = true;
       nextPlayerId = 1;
       nextRoleId = 1;
       renderAll();
       saveCurrentSession(false);
       showToast("已清空所有数据", "error");
+    });
+  }
+
+  function initHistory() {
+    var btn = $("#btnMarkReviewed");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      if (swapHistory.length === 0) {
+        showToast("暂无换位记录", "warning");
+        return;
+      }
+      swapReviewed = true;
+      saveCurrentSession(false);
+      renderHistoryTab();
+      renderDailyOverview();
+      showToast("换位记录已标记为已复盘", "success");
     });
   }
 
@@ -1820,6 +1870,7 @@
     initRejectReasons();
     initSwap();
     initReset();
+    initHistory();
     initPlayerAutocomplete();
     initExport();
     currentSessionId = null;

@@ -13,10 +13,26 @@
         <span class="logo-icon">🎭</span>
         <span class="logo-text">排位工作台</span>
       </div>
+
       <div class="session-info">
         <label>当前车次</label>
-        <input type="text" id="sessionName" placeholder="输入车次名称…" />
+        <div class="session-selector">
+          <select id="sessionSelect">
+            <option value="">选择车次…</option>
+          </select>
+          <div class="session-actions">
+            <button id="btnNewSession" class="btn-icon" title="新建车次">➕</button>
+            <button id="btnDeleteSession" class="btn-icon" title="删除车次">🗑️</button>
+            <button id="btnSaveSession" class="btn-icon" title="保存">💾</button>
+          </div>
+        </div>
       </div>
+
+      <div class="session-info">
+        <label>车次名称</label>
+        <input type="text" id="sessionName" placeholder="如：下午场1号车" />
+      </div>
+
       <div class="nav-items">
         <button class="nav-btn active" data-tab="players">
           <span class="nav-icon">👤</span>
@@ -32,7 +48,7 @@
         </button>
       </div>
       <div class="sidebar-footer">
-        <button id="btnReset" class="btn-danger">重置全部数据</button>
+        <button id="btnReset" class="btn-danger">清空当前车次数据</button>
       </div>
     </nav>
 
@@ -197,8 +213,11 @@
 
           <div class="assign-section" id="assignSection" style="display:none;">
             <div class="assign-header">
-              <h3>排位结果</h3>
-              <button id="btnAutoAssign" class="btn-accent">开始排位</button>
+              <h3>排位结果 <span class="subtitle-inline">（支持手动微调座位）</span></h3>
+              <div class="btn-group">
+                <button id="btnAutoAssign" class="btn-accent">开始排位</button>
+                <button id="btnReAutoAssign" class="btn-secondary" style="display:none;">重新排位</button>
+              </div>
             </div>
             <div id="assignResult" class="assign-grid"></div>
           </div>
@@ -229,6 +248,29 @@
                 <h3 id="swapDetailTitle">替换方案</h3>
                 <button id="btnCloseSwap" class="btn-close">✕</button>
               </div>
+
+              <div class="reject-reason-section">
+                <label class="reject-label">请选择抗拒原因：</label>
+                <div class="reject-reasons">
+                  <button class="reject-reason-btn" data-reason="cross">
+                    <span class="reason-icon">🚫</span>
+                    <span>反串抗拒</span>
+                  </button>
+                  <button class="reject-reason-btn" data-reason="emotional">
+                    <span class="reason-icon">💔</span>
+                    <span>情感线抗拒</span>
+                  </button>
+                  <button class="reject-reason-btn" data-reason="killer">
+                    <span class="reason-icon">🔪</span>
+                    <span>凶手压力</span>
+                  </button>
+                  <button class="reject-reason-btn" data-reason="none">
+                    <span class="reason-icon">❓</span>
+                    <span>其他原因</span>
+                  </button>
+                </div>
+              </div>
+
               <div id="swapOptions" class="swap-options"></div>
             </div>
           </div>

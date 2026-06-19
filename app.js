@@ -15,12 +15,14 @@
   var isSaving = false;
 
   var STORAGE_KEY = "juben_sha_sessions_v2";
+  var PLAYER_DB_KEY = "juben_sha_player_db";
   var GENDER_LABEL = { male: "男", female: "女" };
   var CROSS_LABEL = { none: "不可反串", light: "轻度反串", full: "可反串" };
   var PREF_LABEL = { emotional: "情感线", deduction: "推理线", both: "皆可" };
   var SCREEN_LABEL = { high: "重头戏", mid: "中等", low: "轻量" };
   var LINE_LABEL = { emotional: "情感线", deduction: "推理线", both: "综合线" };
   var SLOT_LABEL = { morning: "上午场", afternoon: "下午场", evening: "晚场", midnight: "修仙场" };
+  var SLOT_ORDER = { morning: 0, afternoon: 1, evening: 2, midnight: 3 };
   var REJECT_REASON_LABEL = {
     cross: "反串抗拒",
     emotional: "情感线抗拒",
@@ -185,6 +187,284 @@
     $("#btnCopyRoles").disabled = !prev || !prev.roles || prev.roles.length === 0;
   }
 
+  function getPlayerDB() {
+    try {
+      var raw = localStorage.getItem(PLAYER_DB_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function savePlayerToDB(player) {
+    var db = getPlayerDB();
+    var existing = db.find(function (p) { return p.name === player.name; });
+    if (existing) {
+      existing.gender = player.gender;
+      existing.crossGender = player.crossGender;
+      existing.preference = player.preference;
+      existing.triggers = player.triggers ? player.triggers.slice() : [];
+      existing.updatedAt = Date.now();
+    } else {
+      db.push({
+        name: player.name,
+        gender: player.gender,
+        crossGender: player.crossGender,
+        preference: player.preference,
+        triggers: player.triggers ? player.triggers.slice() : [],
+        updatedAt: Date.now()
+      });
+    }
+    try {
+      localStorage.setItem(PLAYER_DB_KEY, JSON.stringify(db));
+    } catch (e) { /* ignore */ }
+  }
+
+  function searchPlayerDB(query) {
+    if (!query || query.length < 1) return [];
+    var db = getPlayerDB();
+    var q = query.toLowerCase();
+    return db.filter(function (p) {
+      return p.name.toLowerCase().indexOf(q) >= 0;
+    }).sort(function (a, b) { return b.updatedAt - a.updatedAt; }).slice(0, 6);
+  }
+
+  function renderPlayerSuggestions(query) {
+    var list = $("#pNameSuggestions");
+    if (!query || query.length < 1) {
+      list.style.display = "none";
+      return;
+    }
+    var results = searchPlayerDB(query);
+    if (results.length === 0) {
+      list.style.display = "none";
+      return;
+    }
+    list.style.display = "block";
+    list.innerHTML = results.map(function (p) {
+      var crossTag = "cross-" + p.crossGender;
+      return '<div class="autocomplete-item" data-name="' + esc(p.name) + '">' +
+        '<span class="autocomplete-item-name">' + esc(p.name) + '</span>' +
+        '<span class="autocomplete-item-tags">' +
+          '<span class="autocomplete-item-tag ' + crossTag + '">' + CROSS_LABEL[p.crossGender] + '</span>' +
+        '</span>' +
+      '</div>';
+    }).join("");
+    list.querySelectorAll(".autocomplete-item").forEach(function (item) {
+      item.addEventListener("mousedown", function (e) {
+        e.preventDefault();
+        var name = item.dataset.name;
+        var db = getPlayerDB();
+        var match = db.find(function (p) { return p.name === name; });
+        if (match) {
+          $("#pName").value = match.name;
+          $("#pGender").value = match.gender;
+          $("#pCrossGender").value = match.crossGender;
+          $("#pPreference").value = match.preference;
+          if (match.triggers && match.triggers.length) {
+            $("#pTriggers").value = match.triggers.join("，");
+          } else {
+            $("#pTriggers").value = "";
+          }
+        }
+        list.style.display = "none";
+      });
+    });
+  }
+
+  function renderDailyOverview() {
+    var container = $("#dailyOverview");
+    var sessions = getAllSessions();
+    var today = getTodayDateStr();
+    var todaySessions = sessions.filter(function (s) { return s.date === today; });
+    if (todaySessions.length === 0) {
+      container.innerHTML = '<div class="overview-empty">今天暂无排车</div>';
+      return;
+    }
+    var slotOrder = ["morning", "afternoon", "evening", "midnight"];
+    var html = "";
+    slotOrder.forEach(function (slot) {
+      var slotSessions = todaySessions.filter(function (s) { return s.slot === slot; });
+      if (slotSessions.length === 0) return;
+      var isActive = currentSessionId && slotSessions.some(function (s) { return s.id === currentSessionId; });
+      var slotClass = "overview-slot" + (isActive ? " active" : "");
+      var totalPlayers = 0;
+      var tagsHtml = "";
+      slotSessions.forEach(function (s) {
+        var pCount = s.players ? s.players.length : 0;
+        totalPlayers += pCount;
+        var hasAssignment = s.assignments && s.assignments.length > 0;
+        var hasSwapHistory = s.swapHistory && s.swapHistory.length > 0;
+        var tagClass = hasSwapHistory ? "has-swap" : (hasAssignment ? "assigned" : "pending");
+        var tagIcon = hasSwapHistory ? "🔄" : (hasAssignment ? "✅" : "⏳");
+        var clickAttr = 'data-session-id="' + s.id + '"';
+        tagsHtml += '<span class="overview-session-tag ' + tagClass + '" ' + clickAttr + '>' + tagIcon + " " + esc(s.name) + "(" + pCount + "人)</span>";
+      });
+      html += '<div class="' + slotClass + '" data-slot="' + slot + '">' +
+        '<div class="overview-slot-header">' +
+          '<span class="overview-slot-name">' + SLOT_LABEL[slot] + '</span>' +
+          '<span class="overview-slot-count">' + slotSessions.length + "车/" + totalPlayers + "人</span>" +
+        '</div>' +
+        '<div class="overview-slot-sessions">' + tagsHtml + "</div>" +
+      "</div>";
+    });
+    container.innerHTML = html || '<div class="overview-empty">今天暂无排车</div>';
+    container.querySelectorAll(".overview-session-tag[data-session-id]").forEach(function (tag) {
+      tag.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var sid = tag.dataset.sessionId;
+        if (sid) {
+          saveCurrentSession(false);
+          loadSession(sid);
+        }
+      });
+    });
+    container.querySelectorAll(".overview-slot[data-slot]").forEach(function (slotEl) {
+      slotEl.addEventListener("click", function () {
+        var firstTag = slotEl.querySelector(".overview-session-tag[data-session-id]");
+        if (firstTag) {
+          var sid = firstTag.dataset.sessionId;
+          if (sid) {
+            saveCurrentSession(false);
+            loadSession(sid);
+          }
+        }
+      });
+    });
+  }
+
+  function generateHandover() {
+    if (!currentSessionId || assignments.length === 0) return "";
+    var session = getCurrentSessionData();
+    var cpPairs = findCpPairs();
+    var html = "";
+    html += "<h2>🎭 DM 交接单</h2>";
+    html += "<p><strong>车次:</strong> " + esc(session.name) + " | <strong>日期:</strong> " + esc(session.date) + " | <strong>场次:</strong> " + SLOT_LABEL[session.slot] + "</p>";
+    html += "<hr/>";
+    html += '<div class="export-section"><h4>📋 排位结果</h4>';
+    html += '<table class="export-table"><tr><th>座位</th><th>玩家</th><th>角色</th><th>适配</th><th>状态</th><th>冲突提醒</th></tr>';
+    assignments.forEach(function (a, idx) {
+      var p = players.find(function (x) { return x.id === a.playerId; });
+      var r = roles.find(function (x) { return x.id === a.roleId; });
+      if (!p || !r) return;
+      var quality = a.score >= 15 ? "✅ 适配" : a.score >= 5 ? "⚠ 有风险" : "❌ 冲突";
+      var status = a.locked ? '🔒 <span class="export-locked">已锁定</span>' : "系统推荐";
+      var conflicts = a.conflicts.filter(function (c) { return c.type === "danger" || c.type === "warning"; }).map(function (c) {
+        return '<span class="export-' + c.type + '">' + c.icon + " " + esc(c.text) + "</span>";
+      }).join("；");
+      html += "<tr><td>" + (idx + 1) + "</td><td>" + esc(p.name) + "(" + GENDER_LABEL[p.gender] + ")</td><td>" + esc(r.name) + "(" + GENDER_LABEL[r.gender] + ")" + (r.isKiller ? " 🔪" : "") + "</td><td>" + quality + "</td><td>" + status + "</td><td>" + (conflicts || "无") + "</td></tr>";
+    });
+    html += "</table></div>";
+    if (cpPairs.length > 0) {
+      html += '<div class="export-section"><h4>💕 CP 线路</h4>';
+      cpPairs.forEach(function (pair) {
+        var r1 = roles.find(function (x) { return x.id === pair.roleId1; });
+        var r2 = roles.find(function (x) { return x.id === pair.roleId2; });
+        var a1 = assignments.find(function (x) { return x.roleId === pair.roleId1; });
+        var a2 = assignments.find(function (x) { return x.roleId === pair.roleId2; });
+        var p1 = a1 ? players.find(function (x) { return x.id === a1.playerId; }) : null;
+        var p2 = a2 ? players.find(function (x) { return x.id === a2.playerId; }) : null;
+        if (r1 && r2 && p1 && p2) {
+          var crossWarn = p1.gender !== p2.gender ? ' <span class="export-warning">(需反串)</span>' : "";
+          html += "<p>" + esc(p1.name) + " ♥ " + esc(p2.name) + " [" + esc(r1.name) + " × " + esc(r2.name) + "]" + crossWarn + "</p>";
+        }
+      });
+      html += "</div>";
+    }
+    if (swapHistory.length > 0) {
+      html += '<div class="export-section"><h4>🔄 换位记录</h4>';
+      var processedPairs = {};
+      for (var i = 0; i < swapHistory.length; i++) {
+        var r = swapHistory[i];
+        if (processedPairs[r.id]) continue;
+        var pairId = r.id.replace(/_[12]$/, "");
+        var pairKey = pairId + "_" + r.playerId + "_" + r.swappedWithPlayerId;
+        if (processedPairs[pairKey]) continue;
+        processedPairs[pairKey] = true;
+        var d = new Date(r.timestamp);
+        var timeStr = d.getHours().toString().padStart(2, "0") + ":" + d.getMinutes().toString().padStart(2, "0");
+        var reasonText = REJECT_REASON_LABEL[r.reason] || "其他";
+        html += '<div class="export-swap-record"><strong>' + timeStr + "</strong> " + esc(r.playerName) + ": " + esc(r.oldRoleName) + " → " + esc(r.newRoleName) + " ⇄ " + esc(r.swappedWithPlayerName) + " | 原因: " + reasonText + "</div>";
+      }
+      html += "</div>";
+    }
+    return html;
+  }
+
+  function showExportModal() {
+    if (!currentSessionId || assignments.length === 0) {
+      showToast("请先完成排位后再导出", "error");
+      return;
+    }
+    var html = generateHandover();
+    $("#exportBody").innerHTML = html;
+    $("#exportModal").style.display = "flex";
+  }
+
+  function closeExportModal() {
+    $("#exportModal").style.display = "none";
+  }
+
+  function copyExportContent() {
+    var body = $("#exportBody");
+    var text = body.innerText;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast("交接单已复制到剪贴板", "success");
+      }).catch(function () {
+        fallbackCopy(text);
+      });
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+      showToast("交接单已复制到剪贴板", "success");
+    } catch (e) {
+      showToast("复制失败，请手动选择复制", "error");
+    }
+    document.body.removeChild(ta);
+  }
+
+  function printExport() {
+    window.print();
+  }
+
+  function initExport() {
+    $("#btnExport").addEventListener("click", showExportModal);
+    $("#btnCloseExport").addEventListener("click", closeExportModal);
+    $("#btnCopyExport").addEventListener("click", copyExportContent);
+    $("#btnPrintExport").addEventListener("click", printExport);
+    $("#exportModal").addEventListener("click", function (e) {
+      if (e.target === $("#exportModal")) closeExportModal();
+    });
+  }
+
+  function initPlayerAutocomplete() {
+    var nameInput = $("#pName");
+    var suggestionList = $("#pNameSuggestions");
+    nameInput.addEventListener("input", function () {
+      renderPlayerSuggestions(nameInput.value.trim());
+    });
+    nameInput.addEventListener("blur", function () {
+      setTimeout(function () { suggestionList.style.display = "none"; }, 200);
+    });
+    nameInput.addEventListener("focus", function () {
+      if (nameInput.value.trim().length > 0) {
+        renderPlayerSuggestions(nameInput.value.trim());
+      }
+    });
+  }
+
   function copyPreviousPlayers() {
     var prev = getPreviousSession();
     if (!prev || !prev.players || prev.players.length === 0) {
@@ -202,6 +482,7 @@
       };
     });
     players = players.concat(newPlayers);
+    newPlayers.forEach(function (p) { savePlayerToDB(p); });
     assignments = [];
     renderAll();
     saveCurrentSession(false);
@@ -256,7 +537,7 @@
     dates.forEach(function (d) {
       var group = document.createElement("optgroup");
       group.label = d;
-      var daySessions = byDate[d].sort(function (a, b) { return a.slot > b.slot ? 1 : -1; });
+      var daySessions = byDate[d].sort(function (a, b) { return (SLOT_ORDER[a.slot] || 0) - (SLOT_ORDER[b.slot] || 0); });
       daySessions.forEach(function (s) {
         var opt = document.createElement("option");
         opt.value = s.id;
@@ -271,6 +552,7 @@
       sel.value = currentSessionId;
     }
     $("#btnDeleteSession").disabled = !currentSessionId;
+    renderDailyOverview();
   }
 
   function createNewSession() {
@@ -393,6 +675,7 @@
         preference: preference,
         triggers: triggers ? triggers.split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean) : []
       });
+      savePlayerToDB(players[players.length - 1]);
       assignments = [];
       $("#playerForm").reset();
       renderPlayers();
@@ -647,56 +930,56 @@
   function findBestAssignment() {
     if (players.length !== roles.length || players.length === 0) return [];
     var n = players.length;
-    var lockedMap = {};
-    var fixedPlayerIdxs = [];
+    var lockedPairs = [];
+    var lockedPlayerIds = {};
+    var lockedRoleIds = {};
+    for (var i = 0; i < assignments.length; i++) {
+      var a = assignments[i];
+      if (a && a.locked) {
+        lockedPairs.push({ playerId: a.playerId, roleId: a.roleId });
+        lockedPlayerIds[a.playerId] = true;
+        lockedRoleIds[a.roleId] = true;
+      }
+    }
     var freeRoleIdxs = [];
     for (var ri = 0; ri < n; ri++) {
-      if (assignments[ri] && assignments[ri].locked) {
-        var pIdx = players.findIndex(function (p) { return p.id === assignments[ri].playerId; });
-        if (pIdx >= 0) {
-          lockedMap[ri] = pIdx;
-          fixedPlayerIdxs.push(pIdx);
-        }
-      } else {
+      if (!lockedRoleIds[roles[ri].id]) {
         freeRoleIdxs.push(ri);
       }
     }
     var freePlayers = [];
     for (var pi = 0; pi < n; pi++) {
-      if (fixedPlayerIdxs.indexOf(pi) < 0) freePlayers.push(pi);
-    }
-    if (freePlayers.length === 0) {
-      return assignments.slice();
+      if (!lockedPlayerIds[players[pi].id]) freePlayers.push(pi);
     }
     var result = [];
     for (var ri2 = 0; ri2 < n; ri2++) {
-      if (lockedMap[ri2] !== undefined) {
-        var p = players[lockedMap[ri2]];
-        var r = roles[ri2];
-        var res = scoreAssignment(p, r);
-        result.push({
-          playerId: p.id,
-          roleId: r.id,
+      result.push({ playerId: null, roleId: roles[ri2].id, score: 0, conflicts: [], locked: false });
+    }
+    lockedPairs.forEach(function (pair) {
+      var rIdx = roles.findIndex(function (r) { return r.id === pair.roleId; });
+      var pIdx = players.findIndex(function (p) { return p.id === pair.playerId; });
+      if (rIdx >= 0 && pIdx >= 0) {
+        var res = scoreAssignment(players[pIdx], roles[rIdx]);
+        result[rIdx] = {
+          playerId: pair.playerId,
+          roleId: pair.roleId,
           score: res.score,
           conflicts: res.conflicts,
           locked: true
-        });
-      } else {
-        result.push({ playerId: null, roleId: roles[ri2].id, score: 0, conflicts: [] });
+        };
       }
-    }
+    });
+    if (freePlayers.length === 0) return result;
     var m = freePlayers.length;
-    if (m === 0) return result;
+    if (freeRoleIdxs.length !== m) return result;
     var bestPerm = null;
     var bestScore = -Infinity;
     var perm = [];
-    for (var i = 0; i < m; i++) perm.push(i);
+    for (var j = 0; j < m; j++) perm.push(j);
     function calcScore(p) {
       var total = 0;
-      for (var i = 0; i < m; i++) {
-        var pIdx = freePlayers[p[i]];
-        var rIdx = freeRoleIdxs[i];
-        total += scoreAssignment(players[pIdx], roles[rIdx]).score;
+      for (var k = 0; k < m; k++) {
+        total += scoreAssignment(players[freePlayers[p[k]]], roles[freeRoleIdxs[k]]).score;
       }
       return total;
     }
@@ -706,10 +989,10 @@
         if (s > bestScore) { bestScore = s; bestPerm = arr.slice(); }
         return;
       }
-      for (var i = l; i < arr.length; i++) {
-        var tmp = arr[l]; arr[l] = arr[i]; arr[i] = tmp;
+      for (var ii = l; ii < arr.length; ii++) {
+        var tmp = arr[l]; arr[l] = arr[ii]; arr[ii] = tmp;
         permute(arr, l + 1);
-        tmp = arr[l]; arr[l] = arr[i]; arr[i] = tmp;
+        tmp = arr[l]; arr[l] = arr[ii]; arr[ii] = tmp;
       }
     }
     if (m <= 8) {
@@ -1520,6 +1803,7 @@
     updateAssignSection();
     renderAssignments();
     updateQuickCopyButtons();
+    renderDailyOverview();
     if (currentTab === "swap") renderSwapTab();
     if (currentTab === "history") renderHistoryTab();
   }
@@ -1536,6 +1820,8 @@
     initRejectReasons();
     initSwap();
     initReset();
+    initPlayerAutocomplete();
+    initExport();
     currentSessionId = null;
     var sessions = getAllSessions();
     if (sessions.length > 0) {
